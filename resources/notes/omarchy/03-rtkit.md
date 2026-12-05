@@ -1,11 +1,12 @@
 ---
 date: "2026-11-27"
+updated: "2026-12-05"
 tags: [omarchy]
 ---
 
 # RTKit 介紹與 RLIMIT_RTTIME 排程限制排錯
 
-本筆記說明 **rtkit（RealtimeKit）** 在 Arch Linux / Omarchy 桌面環境中的用途、它與 PipeWire 及 `xdg-desktop-portal` 之間的運作機制，以及未安裝 `rtkit` 時為何會導致從 Omarchy 選單啟動的應用程式（例如 **PhpStorm** 及其子行程 **Google Antigravity ACP**、**Zed** 及其 **Agy / ACP**、以及各種 Electron / Chromium 應用）繼承 `RLIMIT_RTTIME = 0`，進而觸發 Linux Kernel 無聲 `SIGKILL`（`exit code 137`）。在目前的 Omarchy x86_64 穩定版中，這是**務必手動確認並補裝的基礎套件**。
+本筆記說明 **rtkit（RealtimeKit）** 在 Arch Linux / Omarchy 桌面環境中的用途、它與 PipeWire 及 `xdg-desktop-portal` 之間的運作機制，以及未安裝 `rtkit` 時為何會導致從 Omarchy 選單啟動的應用程式（例如 **PhpStorm** 及其子行程 **Google Antigravity ACP**、**Zed** 及其 **Agy / ACP**、以及各種 Electron / Chromium 應用）繼承 `RLIMIT_RTTIME = 0`，進而觸發 Linux Kernel 無聲 `SIGKILL`（`exit code 137`）。自 **Omarchy `4.6.0`**（`4.6.0-1`）起，系統已於基礎套件清單預設內建 `rtkit` 並提供升級自動修復機制；若是 `v4.5.0` 等舊版或自訂精簡環境，則仍需手動確認並補裝。
 
 ---
 
@@ -41,17 +42,17 @@ tags: [omarchy]
 
 ---
 
-## Omarchy 各版本預設安裝狀態（必裝檢查）
+## Omarchy 各版本預設安裝狀態
 
-雖然 `rtkit` 對桌面穩定度非常關鍵，但在 Arch Linux 上它僅被列為 `pipewire` 與 `xdg-desktop-portal` 的「選用相依套件（Optional Dependency）」，不會自動被拉進系統。目前各版本與平台的狀態如下：
+雖然 `rtkit` 對桌面穩定度非常關鍵，但在 Arch Linux 上它僅被列為 `pipewire` 與 `xdg-desktop-portal` 的「選用相依套件（Optional Dependency）」，不會自動被拉進系統。Omarchy 各版本與平台的支援狀態如下：
 
 | 版本 / 平台 | 預設是否安裝 `rtkit` | 說明 |
 | :--- | :--- | :--- |
-| **x86_64 穩定版（`v4.5.0` / `4.5.0-3`）** | **否（務必手動補裝）** | 本機 `/usr/share/omarchy/install/omarchy-base.packages` 與 `omarchy` 套件相依清單中皆未包含 `rtkit`。上游雖已修復此問題，但如 Issue `#18741` 回報，`v4.5.0` 穩定版切出分支時漏掉了該修正。 |
-| **aarch64 平台（ARM / Apple Silicon 等）** | **是** | 已明確列入 `install/omarchy-aarch64.packages`（及對應的系統遷移腳本），開機即預設安裝。 |
-| **上游主線（後續更新版本）** | **已納入修正** | 上游已於 Issue `#16348` 追蹤此問題，並透過 PR `#16824`（*Give PipeWire realtime with rtkit*）將 `rtkit` 納入 x86 基礎套件清單，後續穩定版發布後預計預設內建。 |
+| **`v4.6.0` 以上（x86_64 / aarch64）** | **是（預設內建）** | 已正式納入 `/usr/share/omarchy/install/omarchy-base.packages`；舊版升級時會透過 migration `1789747667.sh` 執行 `omarchy-realtime-repair` 自動補裝 `rtkit`、將已被鎖為 `0` 的行程 `RLIMIT_RTTIME` 調回 200ms 並重啟 portal 與 PipeWire。同時 `4.6.0` 也透過 `1790114905.sh`（speaker tuning 改為直接向 `rtkit` 申請即時排程）與 `default/uwsm/default` 的 `HYPRLAND_NO_RT=1`（避免 Hyprland 0.57 主執行緒觸及 200ms 上限被 `SIGKILL`）完善相關相容性。 |
+| **`v4.5.0` / `4.5.0-3`（x86_64 舊版）** | **否（需手動補裝）** | 當時 `omarchy-base.packages` 未包含 `rtkit`（Issue `#18741` 回報切出 `v4.5.0` 分支時漏掉上游 PR `#16824` 的修正）。 |
+| **`v4.5.0` 舊版（aarch64 平台）** | **是** | 早期即列入 `install/omarchy-aarch64.packages` 及遷移腳本；`v4.6.0` 起已統一整合進 `omarchy-base.packages`。 |
 
-> **建議**：剛安裝完或升級 Omarchy 後，都先執行 `pacman -Q rtkit` 檢查一次；若顯示未安裝，請立即補裝。
+> **提醒**：`rtkit` 仍**未**列在 `omarchy` pacman 套件本身的 `Depends On` 相依清單中（`pacman -Qi rtkit` 會顯示 `Required By: None`、`Optional For: pipewire xdg-desktop-portal`），而是透過 `omarchy-base.packages` 與升級遷移腳本以顯式安裝方式存在。清理系統孤兒或非必要套件時請勿誤刪 `rtkit`；剛安裝或升級後，也建議執行 `pacman -Q rtkit` 快速確認。
 
 ---
 
@@ -75,6 +76,8 @@ tags: [omarchy]
 ---
 
 ## 安裝與啟用步驟
+
+> **備註**：Omarchy `4.6.0` 以上版本會在全新安裝或系統升級（`omarchy-realtime-repair`）時自動安裝並修復設定；以下手動步驟僅適用於 `v4.5.0` 等舊版或誤刪 `rtkit` 後的補裝情境。
 
 安裝 `rtkit` 後，重新啟動 `xdg-desktop-portal` 與 Omarchy shell，讓新的行程限制生效：
 
