@@ -265,8 +265,7 @@ DB::table('categories')->delete();
 - 讓所有 `PRIMARY KEY`、`UNIQUE`、`FOREIGN KEY` 都能在 `CREATE TABLE` 內一次宣告完成。
 - 讓 `php artisan migrate --force` 在全新 DSQL 資料庫上一次順利通過，且最終 Schema 與原本完全一致。
 
-> [!WARNING]
-> 整併歷史 migration 檔名後，**本機開發環境若有舊的 `database/database.sqlite`**，其 `migrations` 資料表裡還記錄著被刪除的舊檔名，需執行 `php artisan migrate:fresh`（如有需要保留的測試資料請先備份）重新對齊本機 `migrations` 紀錄。
+> **注意**：整併歷史 migration 檔名後，**本機開發環境若有舊的 `database/database.sqlite`**，其 `migrations` 資料表裡還記錄著被刪除的舊檔名，需執行 `php artisan migrate:fresh`（如有需要保留的測試資料請先備份）重新對齊本機 `migrations` 紀錄。
 
 #### 進階驗證技巧：不連真機也能用測試驗證全部 Migrations
 
@@ -327,8 +326,7 @@ test('all migrations compile cleanly through DsqlSchemaGrammar without unsupport
 });
 ```
 
-> [!TIP]
-> 注意測試斷言時要將 DDL（`create`/`alter`/`drop`）與 DML（`insert`）分開檢查！如果剛好有 seed 資料內容包含 `"JSON"` 字串（例如技術標籤 `['name' => 'JSON']`），直接對整份 SQL 做 regex 檢查會誤報。
+> **提示**：注意測試斷言時要將 DDL（`create`/`alter`/`drop`）與 DML（`insert`）分開檢查！如果剛好有 seed 資料內容包含 `"JSON"` 字串（例如技術標籤 `['name' => 'JSON']`），直接對整份 SQL 做 regex 檢查會誤報。
 
 ---
 

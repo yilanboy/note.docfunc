@@ -230,8 +230,8 @@ public function update(Request $request, Article $article): Response
 }
 ```
 
-> [!NOTE]
-> 根據 RFC 9110 規範：
+> **備註**：根據 RFC 9110 規範：
+>
 > 1. 用於狀態變更（如 `PUT` / `PATCH`）的 `If-Match` 比對時，原則上必須使用**強 ETag**，因為修改行為必須確保基於完全確定的位元組版本。
 > 2. `If-Match: *` 具有特殊意義，代表「只要該資源目前存在即可執行」，常用於避免意外建立多個重複實體。
 
