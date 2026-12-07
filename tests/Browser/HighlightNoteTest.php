@@ -31,6 +31,38 @@ test('it leaves mermaid code intact, renders mermaid svg diagram and provides zo
         ->assertSee('測試圖表流程');
 });
 
+test('it keeps tall zoomed mermaid diagrams unclipped at the top and scrollable', function () {
+    $page = visit('/testing/mermaid');
+
+    $page->assertNoJavascriptErrors()
+        ->click('h2 ~ .mermaid-diagram-container button[aria-label="Zoom diagram"]')
+        ->wait(0.3)
+        ->assertVisible('.mermaid-modal-content svg')
+        ->assertNoJavascriptErrors();
+
+    $result = $page->script(<<<'JS'
+        () => {
+            const container = document.querySelector('.mermaid-modal-content').parentElement;
+            const svg = container.querySelector('svg');
+            const topVisible = svg.getBoundingClientRect().top >= container.getBoundingClientRect().top;
+
+            container.scrollTop = container.scrollHeight;
+
+            return {
+                overflows: container.scrollHeight > container.clientHeight,
+                topVisible,
+                bottomVisible: svg.getBoundingClientRect().bottom <= container.getBoundingClientRect().bottom + 1,
+            };
+        }
+    JS);
+
+    expect($result)->toBe([
+        'overflows' => true,
+        'topVisible' => true,
+        'bottomVisible' => true,
+    ]);
+});
+
 test('it wraps images with zoom button in notes', function () {
     $page = visit('/testing/images');
 

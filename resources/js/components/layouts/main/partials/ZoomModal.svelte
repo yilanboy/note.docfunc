@@ -126,10 +126,10 @@
                 </div>
             {:else if zoom.data.type === 'mermaid'}
                 <div
-                    class="bg-zinc-25 dark:bg-zinc-850 relative flex max-h-[85vh] w-[90vw] max-w-5xl items-center justify-center overflow-auto rounded-xl border border-zinc-200 p-6 shadow-2xl transition-colors dark:border-zinc-700"
+                    class="bg-zinc-25 dark:bg-zinc-850 relative flex max-h-[85vh] w-[90vw] max-w-5xl overflow-auto rounded-xl border border-zinc-200 shadow-2xl transition-colors dark:border-zinc-700"
                 >
                     <div
-                        class="mermaid-modal-content flex w-full justify-center overflow-x-auto"
+                        class="mermaid-modal-content m-auto flex min-w-full shrink-0 justify-center p-6"
                     >
                         {@html zoom.data.svg}
                     </div>
