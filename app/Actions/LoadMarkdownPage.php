@@ -28,9 +28,13 @@ final readonly class LoadMarkdownPage
             return null;
         }
 
+        $hash = hash_file('xxh128', $path);
+
+        throw_if($hash === false, MarkdownReadException::class, $path);
+
         /** @var array{metadata: array<string, mixed>, content: string, html: string} $cached */
         $cached = Cache::remember(
-            'markdown:'.$path.':'.(string) filemtime($path),
+            'markdown:'.$path.':'.$hash,
             now()->addWeek(),
             fn (): array => $this->markdownConverter->parseFile($path),
         );

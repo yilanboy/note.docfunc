@@ -11,33 +11,38 @@ pest()->extend(TestCase::class);
 it('generates valid webp bytes and mime type for a note', function () {
     Cache::flush();
 
-    $path = base_path('tests/Fixtures/notes/testing/04-search-target.md');
-
-    $image = app(GenerateNoteOgImage::class)->handle($path, 'SpecialKeyword Title');
+    $image = app(GenerateNoteOgImage::class)->handle('SpecialKeyword Title');
 
     expect($image['mimeType'])->toBe('image/webp')
         ->and($image['bytes'])->toStartWith('RIFF')
         ->and($image['bytes'])->toContain('WEBP');
 });
 
-it('caches generated og image bytes by file path and mtime', function () {
+it('caches generated og image bytes by title hash', function () {
     Cache::flush();
 
-    $path = base_path('tests/Fixtures/notes/testing/04-search-target.md');
-    $cacheKey = 'og:note:'.$path.':'.filemtime($path);
+    $title = 'SpecialKeyword Title';
+    $cacheKey = 'og:note:'.hash('xxh128', $title);
     $action = app(GenerateNoteOgImage::class);
 
-    $first = $action->handle($path, 'SpecialKeyword Title');
+    $first = $action->handle($title);
 
     expect(Cache::has($cacheKey))->toBeTrue()
         ->and(Cache::get($cacheKey))->toBe($first['bytes']);
 
     Cache::put($cacheKey, 'cached-webp-bytes', now()->addMinute());
 
-    $second = $action->handle($path, 'Different Title');
+    $cached = $action->handle($title);
 
-    expect($second)->toBe([
+    expect($cached)->toBe([
         'bytes' => 'cached-webp-bytes',
         'mimeType' => 'image/webp',
     ]);
+
+    $different = $action->handle('Different Title');
+
+    expect($different['mimeType'])->toBe('image/webp')
+        ->and($different['bytes'])->toStartWith('RIFF')
+        ->and($different['bytes'])->toContain('WEBP')
+        ->and(Cache::has('og:note:'.hash('xxh128', 'Different Title')))->toBeTrue();
 });

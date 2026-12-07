@@ -20,13 +20,13 @@ final readonly class GenerateNoteOgImage
      *
      * @return array{bytes: string, mimeType: string}
      */
-    public function handle(string $path, string $title): array
+    public function handle(string $title): array
     {
         $format = Format::WEBP;
 
         /** @var string $bytes */
         $bytes = Cache::remember(
-            'og:note:'.$path.':'.(string) filemtime($path),
+            'og:note:'.hash('xxh128', $title),
             now()->addWeek(),
             static fn (): string => (new Generator)
                 ->format($format)

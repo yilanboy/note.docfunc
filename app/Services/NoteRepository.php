@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Services;
 
+use App\Exceptions\MarkdownReadException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 
@@ -174,18 +175,26 @@ class NoteRepository
     }
 
     /**
-     * A cheap change detector for the whole notes directory, so the cached
-     * tree is rebuilt whenever a note is added, renamed, or edited.
+     * Compute a content-based fingerprint for the whole notes directory, so cached
+     * outputs are invalidated whenever a note is added, renamed, or edited.
+     *
+     * @throws MarkdownReadException
      */
     public function fingerprint(): string
     {
-        $files = $this->glob(config('notes.path').'/*/*.md');
+        $notesPath = rtrim((string) config('notes.path'), DIRECTORY_SEPARATOR);
+        $files = $this->glob($notesPath.'/*/*.md');
+        sort($files);
 
-        return
-            count($files)
-            .':'
-            .max(
-                [0, ...array_map(fn (string $file): int => filemtime($file) ?: 0, $files)],
-            );
+        $context = hash_init('xxh128');
+        $prefix = $notesPath.DIRECTORY_SEPARATOR;
+
+        foreach ($files as $file) {
+            hash_update($context, Str::after($file, $prefix)."\0");
+
+            throw_if(! hash_update_file($context, $file), MarkdownReadException::class, $file);
+        }
+
+        return hash_final($context);
     }
 }

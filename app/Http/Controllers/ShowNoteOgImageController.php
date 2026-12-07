@@ -24,7 +24,7 @@ class ShowNoteOgImageController extends Controller
 
         abort_unless($found !== null, 404);
 
-        $image = $this->generateNoteOgImage->handle($found['path'], $found['title']);
+        $image = $this->generateNoteOgImage->handle($found['title']);
 
         return response($image['bytes'], 200, [
             'Content-Type' => $image['mimeType'],

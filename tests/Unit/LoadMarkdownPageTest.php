@@ -36,11 +36,11 @@ it('returns null when the markdown file does not exist', function () {
     expect($page)->toBeNull();
 });
 
-it('caches parsed markdown by path and mtime', function () {
+it('caches parsed markdown by path and content hash', function () {
     Cache::flush();
 
     $path = base_path('tests/Fixtures/notes/README.md');
-    $cacheKey = 'markdown:'.$path.':'.filemtime($path);
+    $cacheKey = 'markdown:'.$path.':'.hash_file('xxh128', $path);
 
     $this->mock(MarkdownConverter::class, function (MockInterface $mock) use ($path): void {
         $mock->shouldReceive('parseFile')
@@ -65,6 +65,32 @@ it('caches parsed markdown by path and mtime', function () {
             'description' => 'Cached body paragraph.',
         ])
         ->and($second)->toBe($first);
+});
+
+it('invalidates markdown cache when content changes even if mtime is unchanged', function () {
+    Cache::flush();
+
+    $tmpFile = sys_get_temp_dir().'/note-cache-test-'.uniqid('', true).'.md';
+    $originalMtime = 1700000000;
+
+    file_put_contents($tmpFile, "---\ndate: '2026-09-03'\n---\n\n# First Title\n\nOriginal content.\n");
+    touch($tmpFile, $originalMtime);
+
+    try {
+        $action = app(LoadMarkdownPage::class);
+
+        $first = $action->handle($tmpFile);
+        expect($first['html'])->toContain('Original content.');
+
+        file_put_contents($tmpFile, "---\ndate: '2026-09-03'\n---\n\n# Updated Title\n\nUpdated content.\n");
+        touch($tmpFile, $originalMtime);
+
+        $second = $action->handle($tmpFile);
+        expect($second['html'])->toContain('Updated content.')
+            ->and($second['html'])->not->toContain('Original content.');
+    } finally {
+        @unlink($tmpFile);
+    }
 });
 
 it('propagates MarkdownReadException when parsing fails', function () {
