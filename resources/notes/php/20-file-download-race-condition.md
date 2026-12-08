@@ -70,7 +70,7 @@ flowchart LR
 
 ## 核心解法三要素
 
-1. **獨立 `.lock` 檔 + 獨佔鎖（`LOCK_EX`）**：序列化同一個目標檔的下載操作。
+1. **獨立 `.lock` 檔 + 獨佔鎖（`LOCK_EX`）**：序列化同一個目標檔的下載操作，並**保留這個 0 bytes 的 `.lock` 檔不刪除**，讓所有行程永遠鎖在同一個 inode 上。
 2. **雙重檢查鎖定（Double-Checked Locking）**：
     - **進鎖前先查一次**：熱快取直接回傳，零鎖開銷。
     - **拿鎖後再查一次**：前面排隊的人可能已經下載完了，命中就直接回傳。
@@ -119,7 +119,7 @@ sequenceDiagram
 
 ## 簡單範例（PHP）
 
-以「按需下載遠端檔案並快取到本地磁碟」為例：
+以「按需下載遠端檔案並快取到本地磁碟」為例（採用推薦的「保留 `.lock` 檔」做法）：
 
 ```php
 <?php
@@ -184,7 +184,7 @@ function getOrDownloadFile(string $url, string $targetPath): string
 
         return $targetPath;
     } finally {
-        // ⑦ 無論成功或拋例外，都一定解鎖並關閉檔案
+        // ⑦ 無論成功或拋例外，都一定解鎖並關閉檔案（刻意保留 0 bytes 的 .lock 檔不刪除）
         flock($lock, LOCK_UN);
         fclose($lock);
     }
@@ -237,10 +237,16 @@ function downloadToFile(string $url, string $destination): void
   `'w'` 會在開檔瞬間把檔案截斷（truncate），在跨行程或跨平台上可能產生不必要的副作用；`'c'` 只在不存在時建立，不會更動既有內容，專為搭配 `flock()` 設計。
 - **如果第 1 名下載失敗怎麼辦？**
   `catch` 會把半殘暫存檔刪掉，`finally` 會釋放鎖；排隊中的第 2 名醒來後檢查 `is_file($targetPath)` 仍為 `false`，就會自動接手重新下載，不會卡死。
+- **為什麼保留 `.lock` 檔不刪除？**
+  0 bytes 的 `.lock` 檔幾乎不佔磁碟空間，保留它能讓所有行程永遠鎖在同一個 inode 上，避免 `flock` + `unlink` 競態問題，實作最簡單也最穩健。若不希望 `.lock` 檔與快取檔混在同一個目錄，可以把鎖檔集中放在獨立目錄（例如 `storage/locks/<hash>.lock`）。
 
 ---
 
-## 進階：可以順手把 `.lock` 檔刪掉嗎？
+## 如果要清除 `.lock` 檔應該怎麼做？
+
+多數情況直接保留空的 `.lock` 檔最省事；只有在目錄有整潔規範，或快取 key 數量極龐大（擔心長期累積大量 `.lock` 檔佔用 inode）時，才需要考慮清除鎖檔。
+
+### 為什麼不能直接在 `finally` 呼叫 `unlink()`？
 
 如果只是直接在 `finally` 裡加上 `unlink($lockPath)`，在 **3 個行程**同時進來時會出現經典的 **`flock` + `unlink` inode 競態問題**：
 
@@ -251,13 +257,20 @@ function downloadToFile(string $url, string $destination): void
 5. 此時 **行程 C** 呼叫 `fopen('file.lock', 'c')`。因為檔名已被 A 刪掉，OS 建立了一個**全新檔案（inode `#2`）**。
 6. **行程 C** 對 **inode `#2`** 呼叫 `flock()` 立刻成功——**B 與 C 同時進入臨界區！**
 
-### 兩種安全做法
+### 做法一：獨立鎖檔目錄 + 排程定期清理（較簡單）
 
-1. **簡單穩健（多數情況推薦）**：像上面範例一樣**直接保留 0 bytes 的 `.lock` 檔不刪除**，所有行程永遠鎖在同一個 inode 上，完全沒有這個競態問題。
-2. **需要保持目錄乾淨（刪除 `.lock` 檔）**：拿鎖後比對 `fstat($lock)` 與 `stat($lockPath)` 的 `dev` 和 `ino`：
-    - `fstat($lock)`：查**手上已上鎖的檔案指標**對應的裝置與 inode。
-    - `stat($lockPath)`：查**目前目錄路徑**指向的裝置與 inode。
-    - 兩者一致才代表鎖住的是「現在路徑上活著的那個檔」，否則解鎖並重開再搶；最後在**仍持有鎖的狀態下**先 `unlink()` 再解鎖。
+如果不想把 `getOrDownloadFile()` 寫得太複雜，可以把鎖檔集中到獨立目錄並交給背景排程清理：
+
+1. **將 `.lock` 檔集中放在獨立目錄**（例如 `/tmp/download-locks/` 或 `storage/locks/<hash>.lock`），避免污染快取目標目錄。
+2. **透過排程（cron）定期清理舊鎖檔**：挑選最後修改時間（`mtime`）超過一定時間（例如 1 天）且對應下載作業早已結束的 `.lock` 檔刪除；清理前可先嘗試非阻塞鎖 `flock($fp, LOCK_EX | LOCK_NB)` 確認當下無人持有鎖（僅在沒有其他行程會同時重試該冷快取 key 時最安全，例如目標快取檔已存在）。
+
+### 做法二：請求結束時即時刪除（`fstat` / `stat` inode 驗證迴圈）
+
+如果必須在每次請求結束時就立刻刪掉 `.lock` 檔，拿鎖後必須比對 `fstat($lock)` 與 `stat($lockPath)` 的 `dev` 和 `ino`：
+
+- `fstat($lock)`：查**手上已上鎖的檔案指標**對應的裝置與 inode。
+- `stat($lockPath)`：查**目前目錄路徑**指向的裝置與 inode。
+- 兩者一致才代表鎖住的是「現在路徑上活著的那個檔」，否則解鎖並重開再搶；最後在**仍持有鎖的狀態下**先 `unlink()` 再解鎖。
 
 ```php
 /**
@@ -313,6 +326,20 @@ function withLock(string $lockPath, callable $callback): mixed
 }
 ```
 
+搭配使用時，只要把原本 `getOrDownloadFile()` 裡的手動開鎖／解鎖段改成呼叫 `withLock()` 即可：
+
+```php
+return withLock($targetPath.'.lock', function () use ($url, $targetPath): string {
+    clearstatcache(true, $targetPath);
+    if (is_file($targetPath)) {
+        return $targetPath;
+    }
+
+    // 下載至暫存檔並原子 rename() ...
+    return $targetPath;
+});
+```
+
 ---
 
 ## 避坑重點速查 Checklist
@@ -320,5 +347,5 @@ function withLock(string $lockPath, callable $callback): mixed
 1. **不要直接對目標檔加鎖或邊下載邊寫入正式檔名**，避免其他請求看到半殘檔案。
 2. **拿鎖後一定要 `clearstatcache(true, $targetPath)` 再 `is_file()`**，確實做到雙重檢查。
 3. **暫存檔必須跟目標檔在同一個目錄／掛載點**，同一檔案系統內的 `rename()` 才是原子操作；跨磁碟會退化成複製加刪除。
-4. **不要隨手在 `finally` 直接 `unlink($lockPath)`**：要嘛保留空的 `.lock` 檔，要嘛加上 `fstat()` / `stat()` 的 inode 驗證迴圈。
+4. **預設保留空的 `.lock` 檔即可，不要隨手在 `finally` 直接 `unlink($lockPath)`**：若確實需要清除鎖檔，請改用「獨立目錄 + 排程清理」或加上 `fstat()` / `stat()` 的 inode 驗證迴圈。
 5. **跨多台主機時 `flock()` 不夠用**：`flock()` 僅保證單機本機檔案系統有效（NFS 等網路磁碟行為不可靠）；多機共用儲存應改用 Redis 分散式鎖，或直接在建置階段（如 Dockerfile）預先下載好檔案。
